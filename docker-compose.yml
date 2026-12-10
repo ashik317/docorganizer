@@ -1,0 +1,109 @@
+# Start everything:      docker compose up --build
+# API docs (Swagger):    http://localhost:8002/api/v1/docs/       (WEB_PORT, default 8002 = BACKEND_URL)
+# pgAdmin:               http://localhost:${PGADMIN_PORT}         (PGADMIN_DEFAULT_EMAIL / PGADMIN_DEFAULT_PASSWORD)
+# PostgreSQL from your PC: localhost:${POSTGRES_PORT_HOST}
+# All settings come from .env (same variable names inside every container).
+# Optional extras:
+#   docker compose --profile monitoring up   -> Flower (Celery dashboard) on http://localhost:5555
+#   docker compose --profile rabbitmq up     -> RabbitMQ (set CELERY_BROKER_URL=amqp://guest:guest@rabbitmq:5672//)
+
+x-app: &app
+  build: .
+  image: docorganizer:latest
+  env_file: .env
+  environment:
+    MEDIA_ROOT: /app/media
+  volumes:
+    - media_data:/app/media          # shared by web + worker (both read uploaded files)
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  web:
+    <<: *app
+    environment:
+      MEDIA_ROOT: /app/media
+      RUN_MIGRATIONS: "1"            # entrypoint.sh migrates + collectstatic, then starts gunicorn (Dockerfile CMD)
+    ports:
+      - "${WEB_PORT:-8002}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  worker:
+    <<: *app
+    command: celery -A docorganizer worker -l info --concurrency ${CELERY_CONCURRENCY:-4}
+
+  beat:
+    <<: *app
+    command: celery -A docorganizer beat -l info --schedule /tmp/celerybeat-schedule
+
+  postgres:                          # host name = POSTGRES_DOCKER_HOST
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT_HOST}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD}
+    ports:
+      - "${PGADMIN_PORT}:80"
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    depends_on:
+      - postgres
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  flower:
+    profiles: ["monitoring"]
+    <<: *app
+    command: celery -A docorganizer flower --port=5555
+    ports:
+      - "5555:5555"
+
+  rabbitmq:
+    profiles: ["rabbitmq"]
+    image: rabbitmq:3-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"   # management UI (guest / guest)
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  pgadmin_data:
+  media_data:
