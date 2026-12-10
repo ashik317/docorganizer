@@ -1,0 +1,26 @@
+# Core
+Django>=5.2,<7
+python-dotenv>=1.0
+psycopg[binary]>=3.2          # PostgreSQL driver
+whitenoise>=6.7               # serve static files
+gunicorn>=23.0                # production web server
+
+# API
+djangorestframework>=3.15
+djangorestframework-simplejwt>=5.3
+drf-spectacular>=0.27         # Swagger / OpenAPI docs
+django-filter>=24.0
+django-cors-headers>=4.4
+google-auth>=2.30             # verify Google Sign-In ID tokens
+requests>=2.32                # used by google-auth to fetch Google's public keys
+
+# Background jobs
+celery[redis]>=5.4            # [redis] adds what the Redis broker needs
+redis>=5.0
+flower>=2.0                   # Celery monitoring dashboard (optional)
+
+# Documents + AI
+anthropic>=0.40
+pypdf>=5.0
+python-docx>=1.1
+cryptography>=42
